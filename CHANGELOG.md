@@ -3,6 +3,13 @@
 Notable changes to Redwood are documented here. This file is maintained by
 Release Please from Conventional Commit messages.
 
+## [0.3.4](https://github.com/cadenya/redwood/compare/v0.3.3...v0.3.4) (2026-12-12)
+
+
+### Bug Fixes
+
+* **go:** sample nested maps with their value type ([#21](https://github.com/cadenya/redwood/issues/21)) ([e2889c6](https://github.com/cadenya/redwood/commit/e2889c6c84c2a68f2f9b1f70ecf1b9f3faac6e89))
+
 ## [0.3.3](https://github.com/cadenya/redwood/compare/v0.3.2...v0.3.3) (2026-09-15)
 
 
