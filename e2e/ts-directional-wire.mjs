@@ -62,24 +62,24 @@ if (JSON.stringify(outputShapedSpec) !== before) {
   failures.push('caller object was mutated by the wire projection');
 }
 
-// --- 2) Nested struct: MemoryLayerSpec carries four readOnly fields.
+// --- 2) Nested struct: MemoryLayerSpec carries three readOnly fields.
 {
   const body = await capture(() => client.memoryLayers.create({
     metadata: { name: 'm' },
     spec: {
-      type: 'TYPE_WORKING',
       description: 'probe layer',
-      systemManaged: true,
-      expiresAt: '2026-01-01T00:00:00Z',
       agentId: 'agent_x',
       episodicKey: 'k',
+      expiresAt: '2026-01-01T00:00:00Z',
+      tenantId: 'tenant_leak',
+      subjectId: 'subject_leak',
     },
   }));
   const spec = body?.spec ?? {};
-  for (const key of ['systemManaged', 'expiresAt', 'agentId', 'episodicKey']) {
+  for (const key of ['expiresAt', 'tenantId', 'subjectId']) {
     if (spec[key] !== undefined) failures.push(`memoryLayers.create leaked readOnly ${key}`);
   }
-  if (spec.type !== 'TYPE_WORKING' || spec.description !== 'probe layer') failures.push(`memoryLayers.create dropped input fields: ${JSON.stringify(spec)}`);
+  if (spec.description !== 'probe layer' || spec.agentId !== 'agent_x' || spec.episodicKey !== 'k') failures.push(`memoryLayers.create dropped input fields: ${JSON.stringify(spec)}`);
 }
 
 // --- 3) Union whole body: assignment variants carry readOnly

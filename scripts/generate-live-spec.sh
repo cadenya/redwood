@@ -26,7 +26,7 @@ for target in typescript go python ruby cli docs manifest openapi; do
   "${redwood_bin}" \
     --spec "${spec_snapshot}" \
     --language "${target}" \
-    --config "${repo_root}/redwood.toml" \
+    --config "${repo_root}/redwood.live.toml" \
     --out "${out_root}/${target}"
 done
 

@@ -82,10 +82,10 @@ const base = `http://127.0.0.1:${server.address().port}`;
 // ---- generate + build the fixture CLI ------------------------------------------
 
 const fixtureConfig = join(mkdtempSync(join(tmpdir(), 'redwood-cli-auth-')), 'auth.toml');
-// redwood.toml may already carry a production [lang.cli.auth] table; strip
+// The live config may already carry a production [lang.cli.auth] table; strip
 // it (through the next table header) so the appended mock one is the only
 // definition.
-const baseConfig = readFileSync(join(root, 'redwood.toml'), 'utf8')
+const baseConfig = readFileSync(join(root, 'redwood.live.toml'), 'utf8')
   .replace(/^\[lang\.cli\.auth\]$[^]*?(?=^\[|\n*$(?![^]))/m, '');
 writeFileSync(
   fixtureConfig,
