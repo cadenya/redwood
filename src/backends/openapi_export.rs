@@ -644,7 +644,9 @@ pub(crate) fn go_value(api: &Api, ty: &Ty, pkg: &str) -> String {
         Ty::Float | Ty::Double => "1.0".into(),
         Ty::Literal(v) => format!("\"{v}\""),
         Ty::Json => "map[string]any{}".into(),
-        Ty::Map(_) => "map[string]any{}".into(),
+        // A map literal must carry its value type: a nested map of strings
+        // is map[string]string in the generated types, not map[string]any.
+        Ty::Map(inner) => format!("map[string]{}{{}}", go_ty_label(api, inner, pkg)),
         Ty::List(inner) => {
             // Slice ELEMENTS are values even where field positions hold
             // pointers; strip the address-of from composite literals.
