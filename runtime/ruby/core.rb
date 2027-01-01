@@ -460,6 +460,7 @@ module RedwoodModule
     def headers(stream)
       h = {
         "User-Agent" => @user_agent,
+        # __API_EDITION__
         "Accept" => stream ? "text/event-stream" : "application/json"
       }
       h[@auth_header[0]] = @auth_header[1] unless @auth_header[0].to_s.empty?

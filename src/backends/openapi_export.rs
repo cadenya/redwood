@@ -561,6 +561,12 @@ impl OpenApiBackend {
             op.http_method.as_str(),
             shell_single_quote(&url)
         );
+        if let Some(edition) = &api.edition {
+            line.push_str(&format!(
+                " \\\n  --header '{}: {}'",
+                edition.header, edition.value
+            ));
+        }
         match &api.auth {
             Auth::Bearer => line.push_str(&format!(
                 " \\\n  --header \"Authorization: Bearer ${{{}}}\"",

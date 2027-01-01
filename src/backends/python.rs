@@ -29,7 +29,13 @@ impl Backend for PythonBackend {
     fn generate(&self, api: &Api) -> anyhow::Result<FileSet> {
         let pkg = self.package_name(api);
         let mut files = FileSet::new();
-        files.insert(format!("{pkg}/_core.py"), RT_CORE.to_string());
+        let edition = api
+            .edition
+            .as_ref()
+            .map(|e| format!("            \"{}\": \"{}\",\n", e.header, e.value))
+            .unwrap_or_default();
+        let core = RT_CORE.replace("            # __API_EDITION__\n", &edition);
+        files.insert(format!("{pkg}/_core.py"), core);
         files.insert(format!("{pkg}/_pagination.py"), RT_PAGINATION.to_string());
         files.insert(format!("{pkg}/_sse.py"), RT_SSE.to_string());
         if !api.webhooks.is_empty() {

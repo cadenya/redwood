@@ -16,6 +16,7 @@ pub struct Api {
     /// Client name, e.g. "Cadenya" (derived from info.title).
     pub name: String,
     pub version: String,
+    pub edition: Option<ApiEdition>,
     pub description: Option<String>,
     pub base_url: String,
     pub auth: Auth,
@@ -42,6 +43,13 @@ pub struct Api {
     /// Some endpoints are public: constructing without a credential is
     /// legal, and the auth header is omitted when no key is set.
     pub auth_optional: bool,
+}
+
+/// A dated API contract selected by a request header.
+#[derive(Debug, Clone)]
+pub struct ApiEdition {
+    pub header: String,
+    pub value: String,
 }
 
 #[derive(Debug, Clone)]

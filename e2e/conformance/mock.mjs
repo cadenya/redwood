@@ -52,6 +52,10 @@ export function startMock(manifest) {
       res.end(JSON.stringify({ code: 3, message: `[conformance] ${op.id}: ${reason}` }));
     };
 
+    const edition = manifest.api?.edition;
+    if (edition && req.headers[edition.header.toLowerCase()] !== edition.date) {
+      return fail(`expected ${edition.header} to select ${edition.date}`);
+    }
     for (const q of op.queryParams.filter((q) => q.required)) {
       if (!url.searchParams.has(q.name)) return fail(`missing required query param ${q.name}`);
     }

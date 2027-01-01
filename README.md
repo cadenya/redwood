@@ -96,6 +96,26 @@ See the repository's [redwood.toml](redwood.toml) for the complete Cadenya
 configuration, including resource nesting, positional CLI arguments, display
 columns, aliases, special casing, and SSE policy.
 
+### Dated API editions
+
+To pin generated clients to a dated contract, set `info.x-api-edition` in
+the OpenAPI document. Choose a dedicated `<name>-Edition` header and a
+calendar date in `YYYY-MM-DD` format.
+
+```yaml
+info:
+  title: Example API
+  version: '1.0'
+  x-api-edition:
+    header: Example-Edition
+    date: '2027-01-01'
+```
+
+All four SDKs, the Go-backed CLI and generated curl examples send
+`Example-Edition: 2027-01-01`. Explicit request headers take precedence.
+The date stays fixed across SDK releases until the contract changes.
+Specifications without this extension send no edition header.
+
 ## Architecture
 
 ```text
