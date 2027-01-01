@@ -128,6 +128,26 @@ per-request options, client-level path defaults, and Standard Webhooks
 verification. The CLI adds shell-oriented command grammar, persistent profiles
 and defaults, structured output modes, and redacted HTTP debug logging.
 
+### New response variants
+
+Servers can add a variant to a discriminated `oneOf` before clients upgrade.
+An unfamiliar non-empty string tag preserves the whole JSON object, including
+the discriminator, so a single new variant can coexist with known items in a
+list or event stream.
+
+| Target | How to inspect a future variant |
+| --- | --- |
+| Go | Call `tag, raw, ok := value.UnknownVariant()`. The raw JSON is a defensive copy. |
+| Python | Check `isinstance(value, sdk.UnknownVariant)` and read `value.tag` and `value.raw`. |
+| Ruby | Check `value.is_a?(SDK::UnknownVariant)` and read `value.tag` and `value.raw`. |
+| TypeScript | The response keeps the original JSON. Handle future tags in the default branch of a switch. |
+| CLI | JSON output retains the original object. |
+
+Generated request types still describe the declared variants. Go types shared
+by requests and responses use the same JSON decoder in both directions.
+Request-only Go decoders reject unknown tags. Existing SDK installations
+need an upgrade to pick up the new decoders.
+
 ## Development and testing
 
 The deterministic Rust suite uses the checked-in OpenAPI fixture:

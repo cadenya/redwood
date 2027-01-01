@@ -39,8 +39,38 @@ module RedwoodModule
     end
   end
 
+  # A response variant introduced after this SDK was generated. Keep the
+  # entire wire object, including its discriminator and any nested fields.
+  class UnknownVariant
+    attr_reader :tag, :raw
+    alias type tag
+    alias to_h raw
+
+    def initialize(tag, raw)
+      @tag = tag
+      @raw = raw
+    end
+
+    def inspect
+      "#<#{self.class} tag=#{tag.inspect}>"
+    end
+  end
+
   module Util
     module_function
+
+    # Protobuf JSON can represent an unset union as null, {}, or a
+    # discriminator with its default value ("").
+    def union_tag(data, name, property)
+      return nil if data.nil?
+      raise ArgumentError, "#{name}: expected a JSON object" unless data.is_a?(Hash)
+
+      tag = data[property]
+      return nil if tag.nil? || tag == ""
+      raise ArgumentError, "#{name}: expected a string for #{property}" unless tag.is_a?(String)
+
+      tag
+    end
 
     def path_escape(value)
       CGI.escape(value.to_s).gsub("+", "%20")
@@ -76,6 +106,7 @@ module RedwoodModule
     # snake-keyed hashes so responses round-trip into request params.
     def plain(value)
       case value
+      when UnknownVariant then value.to_h
       when Hash then value.to_h { |k, v| [k, plain(v)] }
       when Array then value.map { |v| plain(v) }
       else

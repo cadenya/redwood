@@ -196,6 +196,18 @@ fn emit_readme(api: &Api, module: &str, pkg: &str) -> String {
             wh_env = api.webhook_env
         )
     };
+    let variant_section = if api.response_unions().is_empty() {
+        ""
+    } else {
+        r#"
+## Unknown response variants
+
+When a server adds a new discriminator value, the union retains the complete
+JSON object. Use `tag, raw, ok := value.UnknownVariant()` to inspect it.
+`ok` is false for known or unset variants. Marshaling the union preserves
+the unknown object. Use the generated constructors to select a known variant.
+"#
+    };
     let env_comment = if matches!(api.auth, Auth::None) {
         "\t// This API requires no authentication.".to_string()
     } else {
@@ -234,7 +246,7 @@ func main() {{
 {getting_started_call}
 }}
 ```
-
+{variant_section}
 ## Errors
 
 Non-2xx responses return `*APIError` (google.rpc Status: `StatusCode`,
@@ -610,8 +622,24 @@ fn doc_comment(out: &mut String, indent: &str, text: &str) {
 fn emit_types(api: &Api, pkg: &str) -> String {
     let mut body = String::new();
     let mut imports = Imports::default();
+    // A shared request/response type has one UnmarshalJSON method. Keep
+    // request-only unions strict, including those with no separate Param view.
+    let open_unions = api.response_unions();
+    if !open_unions.is_empty() {
+        // A private pointer keeps the union comparable without exposing
+        // an untyped field for request construction.
+        imports.add("bytes");
+        imports.add("encoding/json");
+        body.push_str("type unknownVariant struct {\n\ttag string\n\traw json.RawMessage\n}\n\n");
+    }
     for decl in api.types.values() {
-        emit_type_decl(api, &mut body, &mut imports, decl);
+        emit_type_decl(
+            api,
+            &mut body,
+            &mut imports,
+            decl,
+            open_unions.contains(&decl.name),
+        );
         body.push('\n');
     }
     emit_input_decls(api, &mut body, &mut imports);
@@ -625,7 +653,13 @@ fn emit_types(api: &Api, pkg: &str) -> String {
     )
 }
 
-fn emit_type_decl(api: &Api, out: &mut String, imports: &mut Imports, decl: &TypeDecl) {
+fn emit_type_decl(
+    api: &Api,
+    out: &mut String,
+    imports: &mut Imports,
+    decl: &TypeDecl,
+    open_union: bool,
+) {
     if let Some(d) = &decl.description {
         doc_comment(out, "", d);
     }
@@ -675,7 +709,7 @@ fn emit_type_decl(api: &Api, out: &mut String, imports: &mut Imports, decl: &Typ
             }
             writeln!(out, ")").unwrap();
         }
-        Shape::Union(u) => emit_union(api, out, imports, &name, u),
+        Shape::Union(u) => emit_union(api, out, imports, &name, u, open_union),
         Shape::Alias(ty) => {
             writeln!(out, "type {name} = {}", go_ty(api, ty)).unwrap();
         }
@@ -727,7 +761,7 @@ fn input_field_ty(
 /// Input-view (`XParam`) declarations for request-reachable types whose
 /// input and output views differ. readOnly fields are omitted entirely, so
 /// a server-owned field can never be set (or required) as request input.
-/// Input types are never decoded, so unions carry Marshal but no Unmarshal.
+/// Input unions reject unrecognized tags in CLI flags and params files.
 fn emit_input_decls(api: &Api, out: &mut String, imports: &mut Imports) {
     let divergent = api.divergent_types();
     let request_types = api.request_reachable();
@@ -815,8 +849,8 @@ fn emit_input_decls(api: &Api, out: &mut String, imports: &mut Imports) {
                     writeln!(out, "\treturn {name}{{{field}: &v}}\n}}\n").unwrap();
                 }
                 // Input unions ARE decoded: CLI JSON flags and params-file
-                // workflows unmarshal user JSON into the input view. Same
-                // discriminator policy as the response union.
+                // workflows unmarshal user JSON into the input view. Keep
+                // rejecting unknown variants supplied by the caller.
                 writeln!(out, "func (u *{name}) UnmarshalJSON(data []byte) error {{").unwrap();
                 writeln!(out, "\t*u = {name}{{}}").unwrap();
                 match &u.discriminator {
@@ -918,24 +952,61 @@ pub(crate) fn variant_field_name(variant: &UnionVariant, index: usize) -> String
     }
 }
 
-fn emit_union(api: &Api, out: &mut String, imports: &mut Imports, name: &str, u: &UnionShape) {
+fn emit_union(
+    api: &Api,
+    out: &mut String,
+    imports: &mut Imports,
+    name: &str,
+    u: &UnionShape,
+    open_union: bool,
+) {
     imports.add("encoding/json");
+    let mut accessor = "UnknownVariant".to_string();
     writeln!(
         out,
-        "// {name} is a oneOf union; at most one variant is non-nil. All variants"
+        "// {name} is a oneOf union. The zero value represents an unset union."
     )
     .unwrap();
-    writeln!(
-        out,
-        "// nil means the union was unset (protobuf empty/default) in the response."
-    )
-    .unwrap();
+    if open_union {
+        // A schema may already use "unknownVariant" as a real tag.
+        while u
+            .variants
+            .iter()
+            .enumerate()
+            .any(|(i, v)| variant_field_name(v, i) == accessor)
+        {
+            accessor.push('_');
+        }
+        writeln!(
+            out,
+            "// Use {accessor} to inspect a response variant newer than this SDK."
+        )
+        .unwrap();
+    }
     writeln!(out, "type {name} struct {{").unwrap();
     for (i, v) in u.variants.iter().enumerate() {
         let base = go_ty(api, &v.ty);
         writeln!(out, "\t{} *{base} `json:\"-\"`", variant_field_name(v, i)).unwrap();
     }
+    if open_union {
+        writeln!(out, "\tunknown *unknownVariant").unwrap();
+    }
     writeln!(out, "}}\n").unwrap();
+    if open_union {
+        writeln!(
+            out,
+            r#"// {accessor} returns the discriminator and a copy of the full JSON object
+// for an unrecognized variant. For known or unset variants ok is false.
+func (u {name}) {accessor}() (tag string, raw json.RawMessage, ok bool) {{
+    if u.unknown == nil {{
+        return "", nil, false
+    }}
+    return u.unknown.tag, bytes.Clone(u.unknown.raw), true
+}}
+"#
+        )
+        .unwrap();
+    }
 
     // MarshalJSON: several set variants are a caller bug surfaced as an
     // error. ZERO set variants round-trip as {} — the protobuf-unset form
@@ -944,6 +1015,13 @@ fn emit_union(api: &Api, out: &mut String, imports: &mut Imports, name: &str, u:
     writeln!(out, "func (u {name}) MarshalJSON() ([]byte, error) {{").unwrap();
     writeln!(out, "\tvar chosen any").unwrap();
     writeln!(out, "\tcount := 0").unwrap();
+    if open_union {
+        writeln!(
+            out,
+            "\tif u.unknown != nil {{\n\t\tchosen = u.unknown.raw\n\t\tcount++\n\t}}"
+        )
+        .unwrap();
+    }
     for (i, v) in u.variants.iter().enumerate() {
         writeln!(
             out,
@@ -1005,7 +1083,7 @@ fn emit_union(api: &Api, out: &mut String, imports: &mut Imports, name: &str, u:
             // Protobuf JSON gateways encode an unset optional union as null,
             // {}, or a default-value discriminator (""); all three decode as
             // the zero-value union (no variant set) instead of rejecting an
-            // otherwise valid response. Unknown NON-empty tags still error.
+            // otherwise valid response.
             writeln!(out, "\tif probe.Tag == \"\" {{\n\t\treturn nil\n\t}}").unwrap();
             writeln!(out, "\tswitch probe.Tag {{").unwrap();
             for (i, v) in u.variants.iter().enumerate() {
@@ -1017,12 +1095,21 @@ fn emit_union(api: &Api, out: &mut String, imports: &mut Imports, name: &str, u:
                 writeln!(out, "\t\treturn json.Unmarshal(data, u.{field})").unwrap();
             }
             writeln!(out, "\t}}").unwrap();
-            writeln!(
-                out,
-                "\treturn fmt.Errorf(\"{name}: unknown {} %q\", probe.Tag)",
-                disc.property
-            )
-            .unwrap();
+            if open_union {
+                writeln!(
+                    out,
+                    "\tu.unknown = &unknownVariant{{tag: probe.Tag, raw: bytes.Clone(data)}}"
+                )
+                .unwrap();
+                writeln!(out, "\treturn nil").unwrap();
+            } else {
+                writeln!(
+                    out,
+                    "\treturn fmt.Errorf(\"{name}: unknown {} %q\", probe.Tag)",
+                    disc.property
+                )
+                .unwrap();
+            }
         }
         None => {
             // Undiscriminated: first variant that decodes wins.

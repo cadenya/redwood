@@ -180,6 +180,14 @@ fn emit_readme(api: &Api, pkg: &str) -> String {
             wh = api.webhook_env
         )
     };
+    let variant_section = if api.response_unions().is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n## Unknown response variants\n\nWhen a server adds a new discriminator value, the SDK returns a\n`{pkg}.{}` instance. Its `.tag` is the discriminator value and\n`.raw` contains the entire JSON object. Request types still list only known variants.\n",
+            unknown_variant_export(api)
+        )
+    };
     let env_comment = if matches!(api.auth, Auth::None) {
         "# This API requires no authentication.".to_string()
     } else {
@@ -249,7 +257,7 @@ payloads; your own data inside JSON/map fields is never rewritten.
 ```python
 {create_example}
 ```
-
+{variant_section}
 ## Errors
 
 Non-2xx responses raise `APIError` (google.rpc Status: `status_code`,
@@ -446,14 +454,15 @@ fn emit_types(api: &Api) -> String {
          # computing __required_keys__ (runtime metadata would report every\n\
          # key optional to consumers like Pydantic).\n\
          from typing_extensions import Required, TypedDict\n\n\
-         from ._core import APIResponseError, parse_datetime\n\n",
+         from ._core import APIResponseError, UnknownVariant as _UnknownVariant, parse_datetime\n\n",
     );
     out.push_str(
         "\ndef _req(data: Any, model: str, key: str) -> Any:\n    \"\"\"Fetch a REQUIRED response field: absence or null violates the API\n    contract and is the SDK's stable protocol error, never a silently\n    partial model or a raw KeyError.\"\"\"\n    value = data.get(key)\n    if value is None:\n        raise APIResponseError(0, f\"response missing required field {model}.{key}\")\n    return value\n\n",
     );
 
+    let open_unions = api.response_unions();
     for decl in api.types.values() {
-        emit_type_decl(api, &mut out, decl);
+        emit_type_decl(api, &mut out, decl, open_unions.contains(&decl.name));
         out.push('\n');
     }
 
@@ -477,7 +486,7 @@ fn doc_line(text: &str) -> String {
         .replace('"', "'")
 }
 
-fn emit_type_decl(api: &Api, out: &mut String, decl: &TypeDecl) {
+fn emit_type_decl(api: &Api, out: &mut String, decl: &TypeDecl, open_union: bool) {
     let name = py_type_name(&decl.name);
     match &decl.shape {
         Shape::Struct(s) => {
@@ -547,13 +556,16 @@ fn emit_type_decl(api: &Api, out: &mut String, decl: &TypeDecl) {
             writeln!(out, "{name} = Literal[{}]", values.join(", ")).unwrap();
         }
         Shape::Union(u) => {
-            let variants: Vec<String> = u
+            let mut variants: Vec<String> = u
                 .variants
                 .iter()
                 .map(|v| format!("\"{}\"", py_ty(api, &v.ty, "")))
                 .collect();
+            if open_union {
+                variants.push("_UnknownVariant".into());
+            }
             writeln!(out, "{name} = Union[{}]", variants.join(", ")).unwrap();
-            emit_union_decoder(api, out, &name, u);
+            emit_union_decoder(api, out, &name, u, open_union);
         }
         Shape::Alias(ty) => {
             writeln!(out, "{name} = {}", py_ty(api, ty, "")).unwrap();
@@ -561,18 +573,25 @@ fn emit_type_decl(api: &Api, out: &mut String, decl: &TypeDecl) {
     }
 }
 
-fn emit_union_decoder(api: &Api, out: &mut String, name: &str, u: &UnionShape) {
+fn emit_union_decoder(api: &Api, out: &mut String, name: &str, u: &UnionShape, open_union: bool) {
     writeln!(out, "\n\ndef _decode_{name}(data: Any) -> Any:").unwrap();
     match &u.discriminator {
         Some(disc) => {
             // Protobuf JSON gateways encode an unset optional union as null,
             // {}, or a default-value discriminator (""); all three decode as
-            // absent. Unknown NON-empty tags still raise.
+            // absent. Only non-empty string tags can identify new variants.
             writeln!(out, "    if data is None:").unwrap();
             writeln!(out, "        return None").unwrap();
             writeln!(out, "    tag = data.get(\"{}\")", disc.property).unwrap();
-            writeln!(out, "    if not tag:").unwrap();
+            writeln!(out, "    if tag is None or tag == \"\":").unwrap();
             writeln!(out, "        return None").unwrap();
+            writeln!(out, "    if not isinstance(tag, str):").unwrap();
+            writeln!(
+                out,
+                "        raise ValueError(\"{name}: expected string discriminator {}\")",
+                disc.property
+            )
+            .unwrap();
             for v in &u.variants {
                 let Some(tag) = &v.tag else { continue };
                 writeln!(out, "    if tag == \"{tag}\":").unwrap();
@@ -583,12 +602,16 @@ fn emit_union_decoder(api: &Api, out: &mut String, name: &str, u: &UnionShape) {
                 )
                 .unwrap();
             }
-            writeln!(
-                out,
-                "    raise ValueError(f\"{name}: unknown {} {{tag!r}}\")",
-                disc.property
-            )
-            .unwrap();
+            if open_union {
+                writeln!(out, "    return _UnknownVariant(tag, data)").unwrap();
+            } else {
+                writeln!(
+                    out,
+                    "    raise ValueError(f\"{name}: unknown {} {{tag!r}}\")",
+                    disc.property
+                )
+                .unwrap();
+            }
         }
         None => {
             for v in &u.variants {
@@ -1471,15 +1494,26 @@ fn webhook_payload(api: &Api) -> Option<Ty> {
     }
 }
 
+// The client also lives in the package root. Keep its existing import if
+// the spec happens to name the client UnknownVariant.
+fn unknown_variant_export(api: &Api) -> &'static str {
+    if api.name == "UnknownVariant" {
+        "UnknownResponseVariant"
+    } else {
+        "UnknownVariant"
+    }
+}
+
 fn emit_init(api: &Api) -> String {
+    let variant = unknown_variant_export(api);
     format!(
         "# Code generated by redwood. DO NOT EDIT.\n\
          from . import types\n\
          from ._client import {name}{unwrap_import}\n\
-         from ._core import APIConnectionError, APIError, APIResponseError, RequestOptions\n\
+         from ._core import APIConnectionError, APIError, APIResponseError, RequestOptions, UnknownVariant as {variant}\n\
          from ._pagination import SyncPage\n\
          from ._sse import ServerSentEvent, Stream\n{wh_import}\n\
-         __all__ = [\n    \"{name}\",\n    \"APIError\",\n    \"APIConnectionError\",\n    \"APIResponseError\",\n    \"RequestOptions\",\n    \"SyncPage\",\n    \"Stream\",\n    \"ServerSentEvent\",\n{wh_all}    \"types\",\n]\n",
+         __all__ = [\n    \"{name}\",\n    \"APIError\",\n    \"APIConnectionError\",\n    \"APIResponseError\",\n    \"RequestOptions\",\n    \"{variant}\",\n    \"SyncPage\",\n    \"Stream\",\n    \"ServerSentEvent\",\n{wh_all}    \"types\",\n]\n",
         name = api.name,
         unwrap_import = if api.webhooks.is_empty() { "" } else { ", unwrap_webhook" },
         wh_import = if api.webhooks.is_empty() {

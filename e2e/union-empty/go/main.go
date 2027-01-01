@@ -1,6 +1,4 @@
-// Decode-regression probe: optional discriminated unions must accept the
-// protobuf-unset encodings (absent, null, {}, `"type": ""`) and still reject
-// unknown non-empty discriminators. Run by e2e/union-empty.mjs.
+// Probes for unset, known, and future response variants. Run by e2e/union-empty.mjs.
 package main
 
 import (
@@ -27,7 +25,7 @@ func main() {
 		}
 	}
 	noVariant := func(u *sdk.AIProviderConfig) bool {
-		return u != nil && u.OpenRouter == nil && u.OpenAI == nil && u.OpenAICompatible == nil
+		return u != nil && *u == (sdk.AIProviderConfig{})
 	}
 
 	for _, tc := range []struct {
@@ -77,10 +75,44 @@ func main() {
 		}
 	}
 
-	var w wrapper
-	err := json.Unmarshal([]byte(`{"config": {"type": "bogus"}}`), &w)
-	check("unknown non-empty tag rejected", err != nil && strings.Contains(err.Error(), "unknown type"),
-		fmt.Sprintf("err=%v", err))
+	// A future variant must not prevent decoding adjacent items. Preserve
+	// the JSON directly, including numbers that would lose precision as float64.
+	const future = `{"type":"future","future":{"ids":[9007199254740993,null]},"extra":true}`
+	input := []byte(`[{"config":` + future + `},{"config":{"type":"openai","openai":{}}}]`)
+	var items []wrapper
+	if err := json.Unmarshal(input, &items); err != nil {
+		check("list with future variant", false, err.Error())
+	} else if len(items) != 2 || items[0].Config == nil || items[1].Config == nil || items[1].Config.OpenAI == nil {
+		check("list with future variant", false, "missing future or known variant")
+	} else {
+		clear(input)
+		u := *items[0].Config
+		tag, raw, ok := u.UnknownVariant()
+		check("future variant retains its tag and JSON", ok && tag == "future" && string(raw) == future, string(raw))
+		clear(raw)
+		out, err := json.Marshal(u)
+		check("future variant round-trips after caller mutates the returned copy", err == nil && string(out) == future, fmt.Sprintf("%s %v", out, err))
+
+		conflict := u
+		conflict.OpenAI = items[1].Config.OpenAI
+		_, err = json.Marshal(conflict)
+		check("known and future variants cannot both be set", err != nil && strings.Contains(err.Error(), "exactly one variant"), fmt.Sprint(err))
+
+		err = json.Unmarshal([]byte(`{"type":"openrouter"}`), &u)
+		_, _, ok = u.UnknownVariant()
+		check("known variant clears future variant on reuse", err == nil && !ok && u.OpenRouter != nil, fmt.Sprint(err))
+		err = json.Unmarshal([]byte(future), &u)
+		_, _, ok = u.UnknownVariant()
+		check("future variant clears known variant on reuse", err == nil && ok && u.OpenRouter == nil, fmt.Sprint(err))
+		err = json.Unmarshal([]byte(`{}`), &u)
+		check("unset clears future variant on reuse", err == nil && noVariant(&u), fmt.Sprint(err))
+	}
+
+	var u sdk.AIProviderConfig
+	err := json.Unmarshal([]byte(`{"type":42}`), &u)
+	check("non-string tag rejected", err != nil, "expected a type error")
+	err = json.Unmarshal([]byte(`{"type":"openai","openai":42}`), &u)
+	check("malformed known variant rejected", err != nil, "expected a type error")
 
 	// Round-trip: a decoded zero-variant union must re-marshal (the CLI
 	// re-encodes every response to print it) as the protobuf-unset {}.
