@@ -3,6 +3,22 @@
 Notable changes to Redwood are documented here. This file is maintained by
 Release Please from Conventional Commit messages.
 
+## [0.4.0](https://github.com/cadenya/redwood/compare/v0.3.4...v0.4.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* After regenerating a Go SDK, use keyed fields or generated constructors for response unions. Positional literals no longer compile because these structs now keep unknown variants in a private field.
+
+### Features
+
+* pin client requests to dated API editions from OpenAPI ([#24](https://github.com/cadenya/redwood/issues/24)) ([c90405d](https://github.com/cadenya/redwood/commit/c90405dc72ed6397aaa8af3ac9046dd5f30f67f3))
+
+
+### Bug Fixes
+
+* preserve unknown discriminated union variants in SDK responses ([#23](https://github.com/cadenya/redwood/issues/23)) ([9b3bf86](https://github.com/cadenya/redwood/commit/9b3bf8637b62de09dfd7ca40081c59106fddc818))
+
 ## [0.3.4](https://github.com/cadenya/redwood/compare/v0.3.3...v0.3.4) (2026-12-12)
 
 
