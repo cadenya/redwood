@@ -15,7 +15,7 @@ from urllib.parse import quote as _quote, urlparse as _urlparse
 
 import httpx
 
-from dataclasses import dataclass as _dataclass
+from dataclasses import dataclass as _dataclass, field as _field
 
 RETRYABLE_STATUS = {408, 409, 429, 500, 502, 503, 504}
 
@@ -61,6 +61,23 @@ class RequestOptions:
                 raise TypeError("request_options.max_retries must be an int")
             if self.max_retries < 0:
                 raise ValueError("request_options.max_retries must be >= 0")
+
+
+@_dataclass(frozen=True)
+class UnknownVariant:
+    """A response variant introduced after this SDK was generated.
+
+    ``tag`` is the discriminator value. ``raw`` is the complete JSON object,
+    including the discriminator, omitted from repr to avoid logging its contents.
+    """
+
+    tag: str
+    raw: dict[str, Any] = _field(repr=False)
+
+    @property
+    def type(self) -> str:
+        """Allow existing code that branches on the common 'type' field."""
+        return self.tag
 
 
 class APIError(Exception):
@@ -109,6 +126,8 @@ def _rfc3339(value: _dt.datetime) -> str:
 def _encode_json(value: Any) -> Any:
     if isinstance(value, _dt.datetime):
         return _rfc3339(value)
+    if isinstance(value, UnknownVariant):
+        return value.raw
     raise TypeError(f"not JSON serializable: {type(value).__name__}")
 
 

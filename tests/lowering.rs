@@ -492,6 +492,7 @@ fn sse_operation_marked_streaming() {
     let api = crud();
     let stream = operation(&api, "objectives", "stream_events");
     assert!(matches!(&stream.response, ResponseKind::Sse(Ty::Named(n)) if n == "ObjectiveEvent"));
+    assert!(api.response_reachable().contains("ObjectiveEvent"));
 }
 
 #[test]
@@ -591,6 +592,9 @@ components:
         Some("Objective user message event")
     );
     assert_eq!(first.payload, Ty::Named("ObjectiveEventWebhookData".into()));
+    assert!(api
+        .response_reachable()
+        .contains("ObjectiveEventWebhookData"));
     // The payload envelope has a required string `type` field, so events
     // discriminate on it.
     assert_eq!(first.discriminator_field.as_deref(), Some("type"));

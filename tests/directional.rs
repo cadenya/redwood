@@ -214,6 +214,96 @@ fn manifest_samples_follow_direction() {
     );
 }
 
+#[test]
+fn only_response_unions_preserve_future_tags() {
+    let doc = r#"
+openapi: 3.1.0
+info: { title: Inbox, version: '1.0' }
+paths:
+  /messages:
+    post:
+      operationId: MessageService_CreateMessage
+      tags: [MessageService]
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Envelope' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Envelope' }
+components:
+  schemas:
+    Envelope:
+      type: object
+      properties:
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/Entry' }
+        command:
+          writeOnly: true
+          $ref: '#/components/schemas/Command'
+    Entry: &choice
+      oneOf:
+        - $ref: '#/components/schemas/Text'
+        - $ref: '#/components/schemas/UnknownVariant'
+      discriminator:
+        propertyName: kind
+        mapping:
+          text: '#/components/schemas/Text'
+          unknownVariant: '#/components/schemas/UnknownVariant'
+    Command: *choice
+    Text:
+      type: object
+      properties:
+        kind: { type: string }
+        id: { type: string, readOnly: true }
+    UnknownVariant:
+      type: object
+      properties:
+        kind: { type: string }
+"#;
+    let spec = redwood::openapi::parse(doc).expect("spec parses");
+    let api = redwood::ir::lower::lower(&spec).expect("spec lowers");
+    let responses = api.response_reachable();
+    assert!(responses.contains("Entry"));
+    assert!(!responses.contains("Command"));
+    let files = redwood::backends::golang::GoBackend {
+        config: Default::default(),
+    }
+    .generate(&api)
+    .expect("go generates");
+    let types = &files["types.go"];
+    // An actual tag named unknownVariant keeps its field. The new accessor
+    // gets a unique name, and input views still reject unrecognized tags.
+    assert!(types.contains("func (u Entry) UnknownVariant_()"));
+    assert!(types.contains("EntryParam: unknown kind"));
+    assert!(types.contains("Command: unknown kind"));
+    assert!(!types.contains("func (u Command) UnknownVariant"));
+
+    let python = redwood::backends::python::PythonBackend {
+        config: Default::default(),
+    }
+    .generate(&api)
+    .expect("python generates");
+    let types = &python["inbox/types.py"];
+    assert!(section(types, "Entry = Union[", "]").contains("_UnknownVariant"));
+    assert!(!section(types, "EntryParam = Union[", "]").contains("_UnknownVariant"));
+    assert!(!section(types, "Command = Union[", "]").contains("_UnknownVariant"));
+    assert!(types.contains("Command: unknown kind"));
+
+    let ruby = redwood::backends::ruby::RubyBackend {
+        config: Default::default(),
+    }
+    .generate(&api)
+    .expect("ruby generates");
+    let types = &ruby["lib/inbox/types.rb"];
+    assert!(types.contains("::Inbox::UnknownVariant.new(tag, data)"));
+    assert!(types.contains("Command: unknown kind"));
+}
+
 /// The text between the first occurrence of `start` and the next `end`.
 fn section(text: &str, start: &str, end: &str) -> String {
     let from = text

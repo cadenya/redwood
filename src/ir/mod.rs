@@ -177,52 +177,78 @@ impl Api {
     /// (parameters, flattened body fields, whole bodies), transitively.
     pub fn request_reachable(&self) -> std::collections::BTreeSet<String> {
         use std::collections::BTreeSet;
-        fn walk(api: &Api, ty: &Ty, seen: &mut BTreeSet<String>) {
-            match ty {
-                Ty::Named(n) => {
-                    if !seen.insert(n.clone()) {
-                        return;
-                    }
-                    match api.types.get(n).map(|d| &d.shape) {
-                        Some(Shape::Struct(s)) => {
-                            for f in &s.fields {
-                                walk(api, &f.ty, seen);
-                            }
-                            if let Some(a) = &s.additional {
-                                walk(api, a, seen);
-                            }
-                        }
-                        Some(Shape::Union(u)) => {
-                            for v in &u.variants {
-                                walk(api, &v.ty, seen);
-                            }
-                        }
-                        Some(Shape::Alias(inner)) => {
-                            let inner = inner.clone();
-                            walk(api, &inner, seen);
-                        }
-                        _ => {}
-                    }
-                }
-                Ty::List(inner) | Ty::Map(inner) => walk(api, inner, seen),
-                _ => {}
-            }
-        }
         let mut seen: BTreeSet<String> = BTreeSet::new();
         for resource in &self.resources {
             for op in &resource.operations {
                 for p in op.path_params.iter().chain(op.query_params.iter()) {
-                    walk(self, &p.ty, &mut seen);
+                    self.walk_type(&p.ty, &mut seen, false);
                 }
                 for f in &op.body_fields {
-                    walk(self, &f.ty, &mut seen);
+                    self.walk_type(&f.ty, &mut seen, false);
                 }
                 if let Some(ty) = &op.whole_body {
-                    walk(self, ty, &mut seen);
+                    self.walk_type(ty, &mut seen, false);
                 }
             }
         }
         seen
+    }
+
+    /// Named types that can arrive in a JSON response, SSE event or webhook.
+    pub fn response_reachable(&self) -> std::collections::BTreeSet<String> {
+        let mut seen = std::collections::BTreeSet::new();
+        for op in self.resources.iter().flat_map(|r| &r.operations) {
+            if let ResponseKind::Json(ty) | ResponseKind::Sse(ty) = &op.response {
+                self.walk_type(ty, &mut seen, true);
+            }
+        }
+        for webhook in &self.webhooks {
+            self.walk_type(&webhook.payload, &mut seen, true);
+        }
+        seen
+    }
+
+    /// Discriminated unions that a server can extend with new tags.
+    pub(crate) fn response_unions(&self) -> std::collections::BTreeSet<String> {
+        let mut names = self.response_reachable();
+        names.retain(|name| {
+            matches!(self.types.get(name).map(|d| &d.shape), Some(Shape::Union(u)) if u.discriminator.is_some())
+        });
+        names
+    }
+
+    fn walk_type(&self, ty: &Ty, seen: &mut std::collections::BTreeSet<String>, output: bool) {
+        match ty {
+            Ty::Named(n) => {
+                if !seen.insert(n.clone()) {
+                    return;
+                }
+                match self.types.get(n).map(|d| &d.shape) {
+                    Some(Shape::Struct(s)) => {
+                        for f in &s.fields {
+                            if output && f.write_only {
+                                continue;
+                            }
+                            self.walk_type(&f.ty, seen, output);
+                        }
+                        if let Some(a) = &s.additional {
+                            self.walk_type(a, seen, output);
+                        }
+                    }
+                    Some(Shape::Union(u)) => {
+                        for v in &u.variants {
+                            self.walk_type(&v.ty, seen, output);
+                        }
+                    }
+                    Some(Shape::Alias(inner)) => {
+                        self.walk_type(inner, seen, output);
+                    }
+                    _ => {}
+                }
+            }
+            Ty::List(inner) | Ty::Map(inner) => self.walk_type(inner, seen, output),
+            _ => {}
+        }
     }
 
     /// Named types whose request-direction and response-direction views

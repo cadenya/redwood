@@ -94,6 +94,19 @@ for await (const objective of page) ids.push(objective.id);
 assert.deepEqual(ids, ['obj_1', 'obj_2', 'obj_3']);
 console.log('pagination      ok  (3 items across 2 pages)');
 
+// TypeScript passes response objects through, including future union tags.
+const capabilities = [
+  { type: 'temperature', temperature: {} },
+  { type: 'future', future: { mediaTypes: ['application/pdf'] }, extra: true },
+];
+const modelClient = new Cadenya({
+  apiKey: 'test-key',
+  workspaceId: 'ws_1',
+  fetch: async () => Response.json({ items: [{ spec: { capabilities } }] }),
+});
+assert.deepEqual((await modelClient.models.list()).items[0].spec.capabilities, capabilities);
+console.log('union decoding  ok  (known and future variants)');
+
 // 2. Auth header present on every request.
 assert.ok(requests.every((r) => r.auth === 'Bearer test-key'));
 console.log('bearer auth     ok');
