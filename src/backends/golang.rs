@@ -44,7 +44,13 @@ impl Backend for GoBackend {
         let module = self.module_path(api);
         let mut files = FileSet::new();
         let vendored = |body: &str| format!("package {pkg}\n\n{body}");
-        files.insert("core.go".into(), vendored(RT_CORE));
+        let edition = api
+            .edition
+            .as_ref()
+            .map(|e| format!("\t\treq.Header.Set(\"{}\", \"{}\")\n", e.header, e.value))
+            .unwrap_or_default();
+        let core = vendored(RT_CORE).replace("\t\t// __API_EDITION__\n", &edition);
+        files.insert("core.go".into(), core);
         files.insert("pagination.go".into(), vendored(RT_PAGINATION));
         files.insert("sse.go".into(), vendored(RT_SSE));
         if !api.webhooks.is_empty() {

@@ -254,6 +254,7 @@ class Core:
                 params.append((key, _query_value(value)))
         request_headers = {
             "User-Agent": self.user_agent,
+            # __API_EDITION__
             "Accept": "text/event-stream" if stream else "application/json",
         }
         if self.auth_header[0]:

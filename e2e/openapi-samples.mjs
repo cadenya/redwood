@@ -18,8 +18,10 @@ const goCache = process.env.GOCACHE ?? join(tmpdir(), 'redwood-openapi-samples-g
 mkdirSync(goCache, { recursive: true });
 const goEnv = { ...process.env, GOCACHE: goCache };
 // Ruby's stdlib YAML converts the doc to JSON (no npm dependency needed).
-const docJson = execFileSync('ruby', ['-ryaml', '-rjson', '-e',
-  'puts JSON.generate(YAML.safe_load(File.read(ARGV[0]), aliases: true))',
+// Psych resolves an unquoted ISO edition date to Date. JSON restores its
+// YYYY-MM-DD string while safe_load still rejects arbitrary object tags.
+const docJson = execFileSync('ruby', ['-ryaml', '-rjson', '-rdate', '-e',
+  'puts JSON.generate(YAML.safe_load(File.read(ARGV[0]), permitted_classes: [Date], aliases: true))',
   join(root, 'gen/openapi/openapi.yml')], { encoding: 'utf8', timeout: 120_000, maxBuffer: 256 * 1024 * 1024 });
 const doc = JSON.parse(docJson);
 

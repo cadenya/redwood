@@ -53,7 +53,7 @@ pub fn render_with(api: &Api, cli: &CliConfig) -> anyhow::Result<String> {
             })
         })
         .collect();
-    let doc = json!({
+    let mut doc = json!({
         "api": { "name": api.name, "version": api.version, "baseUrl": api.base_url },
         "clientParams": api.client_params.iter().map(|c| json!({
             "wireName": c.wire_name, "envVar": c.env_var,
@@ -61,6 +61,9 @@ pub fn render_with(api: &Api, cli: &CliConfig) -> anyhow::Result<String> {
         "operations": operations,
         "webhooks": webhooks,
     });
+    if let Some(edition) = &api.edition {
+        doc["api"]["edition"] = json!({ "header": edition.header, "date": edition.value });
+    }
     Ok(serde_json::to_string_pretty(&doc)? + "\n")
 }
 

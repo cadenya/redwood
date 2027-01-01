@@ -31,7 +31,13 @@ impl Backend for RubyBackend {
         let module = module_name(api);
         let mut files = FileSet::new();
         let vendored = |body: &str| body.replace("RedwoodModule", &module);
-        files.insert(format!("lib/{gem}/core.rb"), vendored(RT_CORE));
+        let edition = api
+            .edition
+            .as_ref()
+            .map(|e| format!("        \"{}\" => \"{}\",\n", e.header, e.value))
+            .unwrap_or_default();
+        let core = vendored(RT_CORE).replace("        # __API_EDITION__\n", &edition);
+        files.insert(format!("lib/{gem}/core.rb"), core);
         files.insert(format!("lib/{gem}/pagination.rb"), vendored(RT_PAGINATION));
         files.insert(format!("lib/{gem}/sse.rb"), vendored(RT_SSE));
         if !api.webhooks.is_empty() {

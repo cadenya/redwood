@@ -2003,7 +2003,7 @@ export class {name} {{
       authHeader: {auth_header},
       maxRetries: options.maxRetries ?? {max_retries},
       timeout: options.timeout,
-      defaultHeaders: {{ ...nodeUserAgent('{user_agent}'), ...options.defaultHeaders }},
+      defaultHeaders: {{ ...nodeUserAgent('{user_agent}'), {edition}...options.defaultHeaders }},
       fetch: options.fetch,
       logger: options.logger,
       logLevel: options.logLevel,
@@ -2011,6 +2011,7 @@ export class {name} {{
     }});
 "#,
         base_url = api.base_url,
+        edition = api.edition.as_ref().map(|e| format!("'{}': '{}', ", e.header, e.value)).unwrap_or_default(),
         defaults = client_defaults_entries(api),
         max_retries = api.max_retries,
         api_key_resolve = if matches!(api.auth, Auth::None) {

@@ -34,6 +34,17 @@ pub struct Info {
     #[serde(default)]
     pub description: Option<String>,
     pub version: String,
+    /// Optional contract date pinned by the generated SDK, independent of
+    /// the SDK package version and OpenAPI info.version.
+    #[serde(default, rename = "x-api-edition")]
+    pub edition: Option<Edition>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edition {
+    pub header: String,
+    pub date: String,
 }
 
 #[derive(Debug, Deserialize)]

@@ -275,6 +275,7 @@ func (c *core) rawConfig(ctx context.Context, method, path string, query url.Val
 			req.Header.Set("Accept", "application/json")
 		}
 		req.Header.Set("User-Agent", c.userAgent)
+		// __API_EDITION__
 		if key, value := c.authHeader(); key != "" {
 			req.Header.Set(key, value)
 		}

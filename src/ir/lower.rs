@@ -11,16 +11,23 @@ use crate::openapi::{self, AdditionalProperties, ParamLocation, Spec};
 pub fn lower(spec: &Spec) -> Result<Api> {
     let mut lowerer = Lowerer::new(spec);
     lowerer.run()?;
+    let auth = detect_auth(spec)?;
     Ok(Api {
         name: client_name(&spec.info.title),
         version: spec.info.version.clone(),
+        edition: spec
+            .info
+            .edition
+            .as_ref()
+            .map(|e| lower_edition(e, &auth))
+            .transpose()?,
         description: spec.info.description.clone(),
         base_url: spec
             .servers
             .first()
             .map(|s| s.url.clone())
             .unwrap_or_default(),
-        auth: detect_auth(spec)?,
+        auth,
         types: lowerer.types,
         resources: lowerer.resources,
         webhooks: lowerer.webhooks,
@@ -33,6 +40,37 @@ pub fn lower(spec: &Spec) -> Result<Api> {
         ),
         max_retries: 0,
         auth_optional: false,
+    })
+}
+
+fn lower_edition(edition: &openapi::Edition, auth: &Auth) -> Result<ApiEdition> {
+    // Restrict the extension to a dedicated header. It must never replace
+    // authentication or HTTP framing headers, or inject code into samples.
+    let header = &edition.header;
+    let lower = header.to_ascii_lowercase();
+    anyhow::ensure!(
+        lower.ends_with("-edition")
+            && lower
+                .split('-')
+                .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+            && !lower.starts_with("sec-")
+            && !lower.starts_with("proxy-")
+            && !matches!(auth, Auth::ApiKeyHeader(key) if key.eq_ignore_ascii_case(header)),
+        "info.x-api-edition.header must be a dedicated <name>-Edition header"
+    );
+    // Use the existing TOML local-date parser for calendar validation.
+    let date = edition
+        .date
+        .parse::<toml::value::Datetime>()
+        .ok()
+        .and_then(|d| d.date);
+    anyhow::ensure!(
+        date.is_some_and(|d| d.year > 0 && d.to_string() == edition.date),
+        "info.x-api-edition.date must be a calendar date in YYYY-MM-DD form"
+    );
+    Ok(ApiEdition {
+        header: header.clone(),
+        value: edition.date.clone(),
     })
 }
 
